@@ -1,44 +1,35 @@
+<p align="center">
+  <img src="assets/logo.png" alt="backpost" width="320">
+</p>
+
 # backpost
 
-**A reliable, Stripe/GitHub-style webhook delivery engine written in Go.**
+backpost is a webhook delivery service written in Go. Clients register endpoint URLs and send events to its API. The API stores each event in Postgres and returns right away. Background workers then sign the payload with HMAC-SHA256 and deliver it, retrying failed endpoints with exponential backoff. Deliveries that run out of retries go to a dead-letter queue, where they can be replayed.
 
-backpost lets clients register webhook endpoints and push events into an API. Events are accepted fast and handed off to background workers that sign payloads (HMAC-SHA256), deliver them with at-least-once guarantees, retry failing endpoints with exponential backoff and jitter, and move exhausted deliveries to a replayable dead-letter queue.
+Status: early development. The full design is in [DESIGN.md](DESIGN.md).
 
-> 🚧 **Status:** early development. See [`DESIGN.md`](DESIGN.md) for the full design and roadmap.
-
-## Planned features
-
-- REST API for tenants, endpoints and event ingestion (with idempotency keys)
-- Postgres-backed queue: workers claim deliveries with `SELECT … FOR UPDATE SKIP LOCKED` and leases
-- HMAC-SHA256 payload signing with timestamped headers
-- Exponential backoff + jitter retries, dead-letter queue with replay
-- Graceful shutdown and crash recovery (leases expire, another worker picks up)
-- Chaos tests (`kill -9` workers mid-delivery) and k6 load benchmarks
-- Stretch: Redis token-bucket rate limiting, circuit breakers, Prometheus metrics
-
-## Architecture (planned)
+## How it works
 
 ```
-client ──POST /v1/events──▶ API (Go) ──▶ Postgres ◀── worker pool (goroutines)
-                                                          │
-                                                 signed POST ▼
-                                                   receiver endpoint
+client -> POST /v1/events -> API -> Postgres <- workers -> signed POST -> receiver
 ```
 
-Ingestion and delivery are decoupled: the API only writes rows, workers do all outbound HTTP.
+- The API only writes rows. Workers make all outbound HTTP calls, so a slow receiver doesn't slow down ingestion.
+- Workers claim deliveries with `SELECT ... FOR UPDATE SKIP LOCKED` and hold a lease while sending. If a worker crashes, its lease expires and another worker picks the delivery up.
+- Delivery is at-least-once. Each request carries an event ID so receivers can drop duplicates.
 
 ## Roadmap
 
-- [ ] **M1** — API + Postgres schema + single worker + attempt logging
-- [ ] **M2** — Worker pool, SKIP LOCKED leases, HMAC signing, backoff, DLQ + replay, integration tests
-- [ ] **M3** — Mock receiver failure modes, chaos tests, k6 benchmarks
-- [ ] **M4** — (stretch) Redis rate limiter, circuit breaker, metrics
-- [ ] **M5** — (stretch) Deploy
+- [ ] M1: API, Postgres schema, single worker, attempt logging
+- [ ] M2: worker pool with leases, HMAC signing, retries, dead-letter queue and replay, integration tests
+- [ ] M3: mock receiver with injected failures, crash tests that kill workers mid-delivery, k6 load tests
+- [ ] M4 (stretch): per-tenant rate limiting in Redis, circuit breaker, Prometheus metrics
+- [ ] M5 (stretch): public deployment
 
-## Tech stack
+## Stack
 
-Go · PostgreSQL · Docker Compose · k6
+Go, PostgreSQL, Docker Compose, k6
 
 ## License
 
-[MIT](LICENSE)
+MIT
